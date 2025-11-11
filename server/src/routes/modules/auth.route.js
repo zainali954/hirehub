@@ -1,0 +1,188 @@
+import { Router } from 'express'
+import { 
+  signupUser, 
+  verifyUserEmail, 
+  resendVerificationEmail, 
+  loginUser 
+} from '../../services/auth.service.js'
+import { sendVerificationEmail } from '../../services/email.service.js'
+import { authenticate } from '../../middleware/auth.middleware.js'
+
+const router = Router()
+
+// Signup endpoint
+router.post('/signup', async (req, res) => {
+  try {
+    const { fullName, email, password } = req.body
+
+    // Validate input
+    if (!fullName || !email || !password) {
+      return res.status(400).json({ 
+        ok: false, 
+        error: 'Full name, email, and password are required' 
+      })
+    }
+
+    // Sign up user
+    const result = await signupUser(fullName, email, password)
+    if (!result.success) {
+      return res.status(400).json({ ok: false, error: result.error })
+    }
+
+    // Send verification email
+    const emailResult = await sendVerificationEmail(
+      email,
+      fullName,
+      result.user.id,
+      result.verificationToken
+    )
+
+    if (!emailResult.success) {
+      return res.status(500).json({ 
+        ok: false, 
+        error: 'User created but failed to send verification email' 
+      })
+    }
+
+    res.status(201).json({
+      ok: true,
+      message: 'User registered successfully. Please check your email to verify your account.',
+      user: result.user
+    })
+  } catch (error) {
+    console.error('Signup error:', error)
+    res.status(500).json({ ok: false, error: 'Internal server error' })
+  }
+})
+
+// Verify email endpoint
+router.post('/verify', async (req, res) => {
+  try {
+    const { userId, token } = req.body
+
+    if (!userId || !token) {
+      return res.status(400).json({ 
+        ok: false, 
+        error: 'User ID and verification token are required' 
+      })
+    }
+
+    const result = await verifyUserEmail(userId, token)
+    if (!result.success) {
+      return res.status(400).json({ ok: false, error: result.error })
+    }
+
+    res.json({
+      ok: true,
+      message: result.message
+    })
+  } catch (error) {
+    console.error('Verify error:', error)
+    res.status(500).json({ ok: false, error: 'Internal server error' })
+  }
+})
+
+// Resend verification email endpoint
+router.post('/resend-verification', async (req, res) => {
+  try {
+    const userId = req.body.userId || req.headers['x-user-id']
+
+    if (!userId) {
+      return res.status(400).json({ ok: false, error: 'User ID is required' })
+    }
+
+    const result = await resendVerificationEmail(userId)
+    if (!result.success) {
+      return res.status(400).json({ ok: false, error: result.error })
+    }
+
+    // Get user to send email
+    const { User } = await import('../../models/User.js')
+    const user = await User.findById(userId)
+
+    const emailResult = await sendVerificationEmail(
+      user.email,
+      user.fullName,
+      userId,
+      result.verificationToken
+    )
+
+    if (!emailResult.success) {
+      return res.status(500).json({ 
+        ok: false, 
+        error: 'Failed to send verification email' 
+      })
+    }
+
+    res.json({
+      ok: true,
+      message: 'Verification email sent successfully'
+    })
+  } catch (error) {
+    console.error('Resend verification error:', error)
+    res.status(500).json({ ok: false, error: 'Internal server error' })
+  }
+})
+
+// Login endpoint
+router.post('/login', async (req, res) => {
+  try {
+    const { email, password } = req.body
+
+    if (!email || !password) {
+      return res.status(400).json({ 
+        ok: false, 
+        error: 'Email and password are required' 
+      })
+    }
+
+    const result = await loginUser(email, password)
+    if (!result.success) {
+      return res.status(401).json({ ok: false, error: result.error })
+    }
+
+    // Set JWT token in cookie
+    res.cookie('token', result.token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+    })
+
+    res.json({
+      ok: true,
+      message: 'Logged in successfully',
+      user: result.user
+    })
+  } catch (error) {
+    console.error('Login error:', error)
+    res.status(500).json({ ok: false, error: 'Internal server error' })
+  }
+})
+
+// Logout endpoint
+router.post('/logout', authenticate, (req, res) => {
+  res.clearCookie('token')
+  res.json({
+    ok: true,
+    message: 'Logged out successfully'
+  })
+})
+
+// Get current user endpoint
+router.get('/me', authenticate, async (req, res) => {
+  try {
+    const { User } = await import('../../models/User.js')
+    const user = await User.findById(req.user.userId).select('-passwordHash -verificationToken')
+
+    res.json({
+      ok: true,
+      user
+    })
+  } catch (error) {
+    console.error('Get user error:', error)
+    res.status(500).json({ ok: false, error: 'Internal server error' })
+  }
+})
+
+export default router
