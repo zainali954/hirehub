@@ -36,8 +36,12 @@ export function generateVerificationToken() {
 }
 
 // Generate JWT token
-export function generateJWT(userId) {
-  return jwt.sign({ userId }, JWT_SECRET, { expiresIn: JWT_EXPIRE })
+export function generateJWT(userId, role = 'user', companyId = null) {
+  return jwt.sign({ 
+    userId, 
+    role, 
+    companyId 
+  }, JWT_SECRET, { expiresIn: JWT_EXPIRE })
 }
 
 // Verify JWT token
@@ -50,7 +54,7 @@ export function verifyJWT(token) {
 }
 
 // Sign up user
-export async function signupUser(fullName, email, password) {
+export async function signupUser(fullName, email, password, role = 'user') {
   const validation = validatePassword(password)
   if (!validation.valid) {
     return { success: false, error: validation.error }
@@ -74,7 +78,7 @@ export async function signupUser(fullName, email, password) {
       fullName,
       email: email.toLowerCase(),
       passwordHash,
-      role: 'user', // Default role for job seekers
+      role: role, // 'user' for seekers or 'company' for recruiters
       verificationToken: hashedToken,
       verificationTokenExpiry: tokenExpiry,
       isVerified: false
@@ -122,7 +126,24 @@ export async function verifyUserEmail(userId, token) {
     user.verificationTokenExpiry = null
     await user.save()
 
-    return { success: true, message: 'Email verified successfully' }
+    // Generate JWT token for the user
+    const jwtToken = jwt.sign(
+      { userId: user._id, email: user.email, role: user.role },
+      process.env.JWT_SECRET || 'your-secret-key',
+      { expiresIn: '7d' }
+    )
+
+    return { 
+      success: true, 
+      message: 'Email verified successfully',
+      token: jwtToken,
+      user: {
+        id: user._id,
+        fullName: user.fullName,
+        email: user.email,
+        role: user.role
+      }
+    }
   } catch (error) {
     return { success: false, error: error.message }
   }
@@ -169,7 +190,7 @@ export async function loginUser(email, password) {
       return { success: false, error: 'Invalid email or password' }
     }
 
-    const token = generateJWT(user._id)
+    const token = generateJWT(user._id, user.role, user.companyId)
 
     return {
       success: true,
@@ -178,6 +199,7 @@ export async function loginUser(email, password) {
         fullName: user.fullName,
         email: user.email,
         role: user.role,
+        companyId: user.companyId,
         isVerified: user.isVerified
       },
       token

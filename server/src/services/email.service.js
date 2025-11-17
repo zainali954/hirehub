@@ -6,10 +6,9 @@ const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173'
 const transporter = nodemailer.createTransport({
   host: "sandbox.smtp.mailtrap.io",
   port: 2525,
-  secure: false, // Mailtrap uses unencrypted connection on port 2525
   auth: {
-    user: "f5b36c99d89f32",
-    pass: "b452ee734d8628"
+    user: "c2cd2b841f90a4",
+    pass: "beabefe978fb9b"
   }
 })
 

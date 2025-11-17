@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useSearchParams, useNavigate } from 'react-router-dom'
+import { useSearchParams, useNavigate, useLocation } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import api from '../../services/apiClient'
 import AuthIllustration from '../../components/AuthIllustration'
@@ -9,6 +9,7 @@ import ThemeToggle from '../../components/ThemeToggle'
 export default function Verify() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const [loading, setLoading] = useState(false)
   const [resendLoading, setResendLoading] = useState(false)
   const [cooldown, setCooldown] = useState(0)
@@ -16,6 +17,7 @@ export default function Verify() {
 
   const userId = searchParams.get('id')
   const tokenParam = searchParams.get('token')
+  const userRole = location.state?.role
 
   // Auto-verify if token is in URL
   useEffect(() => {
@@ -41,18 +43,29 @@ export default function Verify() {
       })
 
       if (response.data.ok) {
+        // Store the token if provided
+        if (response.data.token) {
+          localStorage.setItem('token', response.data.token)
+        }
+        
         toast.success('Email verified successfully! ✅')
         setVerified(true)
-        setTimeout(() => navigate('/dashboard'), 1500)
+        
+        // Redirect to role selection
+        setTimeout(() => {
+          navigate('/role-selection')
+        }, 1500)
       }
     } catch (error) {
       const errorMessage = error.response?.data?.error || 'Verification failed'
       
-      // If already verified, redirect to dashboard
+      // If already verified, redirect appropriately
       if (errorMessage === 'Email already verified') {
         toast.success('Email already verified! Moving to dashboard...')
         setVerified(true)
-        setTimeout(() => navigate('/dashboard'), 1000)
+        setTimeout(() => {
+          navigate('/role-selection')
+        }, 1000)
       } else {
         toast.error(errorMessage)
       }
@@ -72,12 +85,14 @@ export default function Verify() {
 
     setLoading(true)
     try {
-      const response = await api.get('/api/v1/auth/me')
+      const response = await api.get(`/api/v1/auth/check-verification/${userId}`)
       
-      if (response.data.user.isVerified) {
-        toast.success('Your email is verified! Moving to dashboard...')
+      if (response.data.isVerified) {
+        toast.success('Your email is verified! Moving to next step...')
         setVerified(true)
-        setTimeout(() => navigate('/dashboard'), 1500)
+        setTimeout(() => {
+          navigate('/role-selection')
+        }, 1500)
       } else {
         toast.error('Email not yet verified. Check your inbox for the verification link.')
       }
@@ -133,7 +148,9 @@ export default function Verify() {
         <div className="text-center">
           <div className="text-6xl mb-4">✅</div>
           <h1 className="text-2xl font-bold mb-2">Email Verified!</h1>
-          <p className="text-gray-600 dark:text-gray-400 mb-4">Redirecting to dashboard...</p>
+          <p className="text-gray-600 dark:text-gray-400 mb-4">
+            {userRole === 'company' ? 'Redirecting to onboarding...' : 'Redirecting to dashboard...'}
+          </p>
         </div>
       </div>
     )
