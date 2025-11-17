@@ -13,7 +13,7 @@ const router = Router()
 // Signup endpoint
 router.post('/signup', async (req, res) => {
   try {
-    const { fullName, email, password } = req.body
+    const { fullName, email, password, role = 'user' } = req.body
 
     // Validate input
     if (!fullName || !email || !password) {
@@ -23,8 +23,16 @@ router.post('/signup', async (req, res) => {
       })
     }
 
+    // Validate role
+    if (!['user', 'company'].includes(role)) {
+      return res.status(400).json({ 
+        ok: false, 
+        error: 'Invalid role. Must be "user" or "company"' 
+      })
+    }
+
     // Sign up user
-    const result = await signupUser(fullName, email, password)
+    const result = await signupUser(fullName, email, password, role)
     if (!result.success) {
       return res.status(400).json({ ok: false, error: result.error })
     }
@@ -72,9 +80,19 @@ router.post('/verify', async (req, res) => {
       return res.status(400).json({ ok: false, error: result.error })
     }
 
+    // Set token in cookie
+    res.cookie('token', result.token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+    })
+
     res.json({
       ok: true,
-      message: result.message
+      message: result.message,
+      token: result.token,
+      user: result.user
     })
   } catch (error) {
     console.error('Verify error:', error)
@@ -152,6 +170,7 @@ router.post('/login', async (req, res) => {
     res.json({
       ok: true,
       message: 'Logged in successfully',
+      token: result.token,
       user: result.user
     })
   } catch (error) {
@@ -169,18 +188,124 @@ router.post('/logout', authenticate, (req, res) => {
   })
 })
 
-// Get current user endpoint
+// Get current user endpoint (authenticated)
 router.get('/me', authenticate, async (req, res) => {
   try {
     const { User } = await import('../../models/User.js')
     const user = await User.findById(req.user.userId).select('-passwordHash -verificationToken')
 
+    if (!user) {
+      return res.status(404).json({ 
+        ok: false, 
+        error: 'User not found'
+      })
+    }
+
     res.json({
       ok: true,
-      user
+      user: {
+        _id: user._id,
+        fullName: user.fullName,
+        email: user.email,
+        role: user.role,
+        companyId: user.companyId,
+        isVerified: user.isVerified,
+        createdAt: user.createdAt
+      }
     })
   } catch (error) {
     console.error('Get user error:', error)
+    res.status(500).json({ ok: false, error: 'Internal server error' })
+  }
+})
+
+// Update user role (for role selection after signup)
+router.patch('/update-role', authenticate, async (req, res) => {
+  try {
+    const { User } = await import('../../models/User.js')
+    const { generateJWT } = await import('../../services/auth.service.js')
+    const { role } = req.body
+
+    if (!role || !['jobseeker', 'company'].includes(role)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Invalid role. Must be either "jobseeker" or "company"'
+      })
+    }
+
+    const user = await User.findById(req.user.userId)
+    if (!user) {
+      return res.status(404).json({
+        ok: false,
+        error: 'User not found'
+      })
+    }
+
+    // Update user role
+    user.role = role
+    await user.save()
+
+    // Generate new JWT token with updated role
+    const newToken = generateJWT(user._id, user.role, user.companyId)
+
+    // Set new token in cookie
+    res.cookie('token', newToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+    })
+
+    res.json({
+      ok: true,
+      message: 'Role updated successfully',
+      token: newToken,
+      user: {
+        _id: user._id,
+        fullName: user.fullName,
+        email: user.email,
+        role: user.role,
+        companyId: user.companyId
+      }
+    })
+  } catch (error) {
+    console.error('Update role error:', error)
+    res.status(500).json({ ok: false, error: 'Internal server error' })
+  }
+})
+
+// Check verification status endpoint (no auth required)
+// Used after signup/verification when user has not logged in yet
+router.get('/check-verification/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params
+
+    if (!userId) {
+      return res.status(400).json({ 
+        ok: false, 
+        error: 'User ID is required' 
+      })
+    }
+
+    const { User } = await import('../../models/User.js')
+    const user = await User.findById(userId).select('isVerified role companyId')
+
+    if (!user) {
+      return res.status(404).json({ 
+        ok: false, 
+        error: 'User not found' 
+      })
+    }
+
+    res.json({
+      ok: true,
+      isVerified: user.isVerified,
+      role: user.role,
+      companyId: user.companyId,
+      message: user.isVerified ? 'Email verified' : 'Email not yet verified'
+    })
+  } catch (error) {
+    console.error('Check verification error:', error)
     res.status(500).json({ ok: false, error: 'Internal server error' })
   }
 })
