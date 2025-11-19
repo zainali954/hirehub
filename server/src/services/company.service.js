@@ -1,5 +1,6 @@
 import { Company } from '../models/Company.js'
 import { User } from '../models/User.js'
+import { deleteFromCloudinary } from './cloudinary.service.js'
 
 // Create a new company
 export async function createCompany(userId, companyData) {
@@ -64,6 +65,33 @@ export async function createCompany(userId, companyData) {
   }
 }
 
+// Helper function to extract Cloudinary public ID from URL
+const extractPublicIdFromUrl = (url) => {
+  try {
+    if (!url || typeof url !== 'string') return null
+    
+    // Cloudinary URL format: https://res.cloudinary.com/cloud_name/image/upload/v1234567890/folder/public_id.ext
+    const urlParts = url.split('/')
+    const uploadIndex = urlParts.findIndex(part => part === 'upload')
+    if (uploadIndex === -1) return null
+    
+    // Get everything after 'upload/v{version}/' or 'upload/'
+    let pathAfterUpload = urlParts.slice(uploadIndex + 1).join('/')
+    
+    // Remove version if present (starts with 'v' followed by numbers)
+    if (pathAfterUpload.match(/^v\d+\//)) {
+      pathAfterUpload = pathAfterUpload.replace(/^v\d+\//, '')
+    }
+    
+    // Remove file extension
+    const publicId = pathAfterUpload.replace(/\.[^/.]+$/, '')
+    return publicId
+  } catch (error) {
+    console.error('Error extracting public ID from URL:', url, error)
+    return null
+  }
+}
+
 // Update company (onboarding complete)
 export async function updateCompany(companyId, userId, updateData) {
   try {
@@ -78,6 +106,23 @@ export async function updateCompany(companyId, userId, updateData) {
       return { success: false, error: 'Not authorized to update this company' }
     }
 
+    // Handle Cloudinary asset cleanup for logo and banner updates
+    const assetsToCleanup = []
+    
+    if (updateData.logo && updateData.logo !== company.logo && company.logo) {
+      const oldLogoPublicId = extractPublicIdFromUrl(company.logo)
+      if (oldLogoPublicId) {
+        assetsToCleanup.push({ publicId: oldLogoPublicId, type: 'logo' })
+      }
+    }
+    
+    if (updateData.banner && updateData.banner !== company.banner && company.banner) {
+      const oldBannerPublicId = extractPublicIdFromUrl(company.banner)
+      if (oldBannerPublicId) {
+        assetsToCleanup.push({ publicId: oldBannerPublicId, type: 'banner' })
+      }
+    }
+
     // Update allowed fields
     const allowedFields = ['description', 'website', 'logo', 'banner', 'location', 'size', 'email', 'phone', 'niche', 'linkedin', 'twitter', 'github', 'onboardingStep']
     Object.keys(updateData).forEach(key => {
@@ -90,7 +135,30 @@ export async function updateCompany(companyId, userId, updateData) {
     if (updateData.onboardingStep === 4) {
       company.isOnboarded = true
     }
+    
     await company.save()
+
+    // Clean up old Cloudinary assets after successful update
+    if (assetsToCleanup.length > 0) {
+      try {
+        const cleanupPromises = assetsToCleanup.map(async (asset) => {
+          return deleteFromCloudinary(asset.publicId, 'image')
+        })
+        
+        const results = await Promise.allSettled(cleanupPromises)
+        
+        results.forEach((result, index) => {
+          if (result.status === 'fulfilled' && result.value?.success) {
+            console.log(`Successfully deleted old ${assetsToCleanup[index].type} from Cloudinary`)
+          } else if (result.status === 'rejected') {
+            console.error(`Failed to delete old ${assetsToCleanup[index].type} from Cloudinary:`, result.reason)
+          }
+        })
+      } catch (error) {
+        console.error('Error cleaning up old company assets from Cloudinary:', error)
+        // Continue even if cleanup fails
+      }
+    }
 
     return {
       success: true,

@@ -5,6 +5,7 @@ import jobsReducer from '../slices/jobsSlice'
 import applicationsReducer from '../slices/applicationsSlice'
 import chatReducer from '../slices/chatSlice'
 import uiReducer from '../slices/uiSlice'
+import postsReducer from '../slices/postsSlice'
 
 export const store = configureStore({
   reducer: {
@@ -13,7 +14,8 @@ export const store = configureStore({
     jobs: jobsReducer,
     applications: applicationsReducer,
     chat: chatReducer,
-    ui: uiReducer
+    ui: uiReducer,
+    posts: postsReducer
   }
 })
 

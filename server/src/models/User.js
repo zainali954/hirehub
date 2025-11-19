@@ -13,9 +13,6 @@ const userSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now }
 }, { timestamps: true })
 
-// Index for performance
-userSchema.index({ email: 1 })
-
 export const User = mongoose.model('User', userSchema)
 
 

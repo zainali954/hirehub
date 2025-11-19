@@ -6,6 +6,7 @@ import SkillsSection from '../../components/jobseeker/profile/SkillsSection'
 import ExperienceTimeline from '../../components/jobseeker/profile/ExperienceTimeline'
 import ProjectsGrid from '../../components/jobseeker/profile/ProjectsGrid'
 import ResumeSection from '../../components/jobseeker/profile/ResumeSection'
+import ProfilePostsSection from '../../components/jobseeker/profile/ProfilePostsSection'
 
 export default function ProfilePage() {
   return (
@@ -15,6 +16,7 @@ export default function ProfilePage() {
         <div className="space-y-6 mt-6">
           <AboutMeSection />
           <SkillsSection />
+          <ProfilePostsSection />
           <ExperienceTimeline />
           <ProjectsGrid />
           <ResumeSection />

@@ -121,7 +121,6 @@ const companySchema = new mongoose.Schema({
 }, { timestamps: true })
 
 // Index for performance
-companySchema.index({ name: 1 })
 companySchema.index({ createdBy: 1 })
 
 export const Company = mongoose.model('Company', companySchema)

@@ -11,6 +11,11 @@ export const signupUser = createAsyncThunk('auth/signup', async (userData) => {
   return response.data
 })
 
+export const fetchCurrentUser = createAsyncThunk('auth/fetchCurrentUser', async () => {
+  const response = await api.get('/api/v1/auth/me')
+  return response.data
+})
+
 export const logoutUser = createAsyncThunk('auth/logout', async () => {
   await api.post('/api/v1/auth/logout')
 })
@@ -55,6 +60,21 @@ const authSlice = createSlice({
       .addCase(loginUser.rejected, (state, action) => {
         state.loading = false
         state.error = action.error.message
+      })
+      .addCase(fetchCurrentUser.pending, (state) => {
+        state.loading = true
+      })
+      .addCase(fetchCurrentUser.fulfilled, (state, action) => {
+        state.loading = false
+        if (action.payload.ok && action.payload.user) {
+          state.user = action.payload.user
+          state.isAuthenticated = true
+        }
+      })
+      .addCase(fetchCurrentUser.rejected, (state) => {
+        state.loading = false
+        state.isAuthenticated = false
+        state.user = null
       })
       .addCase(logoutUser.fulfilled, (state) => {
         state.user = null

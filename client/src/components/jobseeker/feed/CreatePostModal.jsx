@@ -1,14 +1,33 @@
 import { useState, useEffect } from 'react'
-import { X, Image as ImageIcon, Video, FileText, Hash, MapPin, BookOpen, Award, HelpCircle, ChevronDown, Globe, Users, Lock } from 'lucide-react'
+import { X, Image as ImageIcon, Video, FileText, Hash, MapPin, BookOpen, Award, HelpCircle, ChevronDown, Globe, Users, Lock, Upload, Loader } from 'lucide-react'
+import toast from 'react-hot-toast'
 import Modal from '../shared/Modal'
 import Button from '../shared/Button'
 import Avatar from '../shared/Avatar'
 import RichTextEditor from '../shared/RichTextEditor'
-import { useSelector } from 'react-redux'
+import { useSelector, useDispatch } from 'react-redux'
+import { createPost } from '../../../slices/postsSlice'
+import api from '../../../services/apiClient'
 
 export default function CreatePostModal({ isOpen, onClose }) {
+  const dispatch = useDispatch()
   const user = useSelector(state => state.auth.user)
   const displayName = user?.fullName || user?.name || 'User'
+
+  const handleClose = () => {
+    // Check if there's unsaved content
+    const hasContent = formData.content.trim().length > 0 || 
+                      formData.tags.length > 0 || 
+                      imageFiles.length > 0
+
+    if (hasContent && !isSubmitting) {
+      if (window.confirm('You have unsaved changes. Are you sure you want to close?')) {
+        onClose()
+      }
+    } else {
+      onClose()
+    }
+  }
 
   const [formData, setFormData] = useState({
     content: '',
@@ -23,6 +42,8 @@ export default function CreatePostModal({ isOpen, onClose }) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [imagePreview, setImagePreview] = useState([])
   const [imageFiles, setImageFiles] = useState([])
+  const [uploadingMedia, setUploadingMedia] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState({ current: 0, total: 0 })
 
   const postTypes = [
     { value: 'update', label: 'Update', icon: FileText },
@@ -39,22 +60,95 @@ export default function CreatePostModal({ isOpen, onClose }) {
 
   const [showVisibilityDropdown, setShowVisibilityDropdown] = useState(false)
 
+  // Form validation - moved here to be available for useEffect
+  const isFormValid = formData.content.trim().length > 0 && formData.content.length <= 5000
+
   // Cleanup image previews on unmount
   useEffect(() => {
     return () => {
-      imagePreview.forEach(url => URL.revokeObjectURL(url))
+      imagePreview.forEach(url => {
+        if (url) URL.revokeObjectURL(url)
+      })
     }
-  }, [imagePreview])
+  }, [])
+
+  // Reset form when modal closes
+  useEffect(() => {
+    if (!isOpen) {
+      setFormData({
+        content: '',
+        postType: 'update',
+        tags: [],
+        location: '',
+        media: [],
+        visibility: 'public'
+      })
+      setTagInput('')
+      setIsSubmitting(false)
+      
+      // Clean up image previews
+      imagePreview.forEach(url => {
+        if (url) URL.revokeObjectURL(url)
+      })
+      setImagePreview([])
+      setImageFiles([])
+    }
+  }, [isOpen])
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (!isOpen) return
+
+      // Ctrl/Cmd + Enter to submit
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && isFormValid && !isSubmitting) {
+        e.preventDefault()
+        handleSubmit(e)
+      }
+
+      // Escape to close (with confirmation if there's content)
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        handleClose()
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen, isFormValid, isSubmitting, formData])
 
   const handleAddTag = (e) => {
     if (e.key === 'Enter' && tagInput.trim()) {
       e.preventDefault()
-      if (!formData.tags.includes(tagInput.trim())) {
+      
+      const newTag = tagInput.trim().toLowerCase()
+      
+      // Validate tag
+      if (newTag.length < 2) {
+        toast.error('Tags must be at least 2 characters long')
+        return
+      }
+      
+      if (newTag.length > 20) {
+        toast.error('Tags cannot be longer than 20 characters')
+        return
+      }
+      
+      if (formData.tags.length >= 10) {
+        toast.error('You can only add up to 10 tags')
+        return
+      }
+      
+      if (!formData.tags.includes(newTag)) {
         setFormData({
           ...formData,
-          tags: [...formData.tags, tagInput.trim()]
+          tags: [...formData.tags, newTag]
         })
+        toast.success(`Tag "${newTag}" added`)
+      } else {
+        toast.error('This tag has already been added')
       }
+      
       setTagInput('')
     }
   }
@@ -66,24 +160,69 @@ export default function CreatePostModal({ isOpen, onClose }) {
     })
   }
 
-  const handleImageSelect = (e) => {
+  const handleMediaSelect = (e) => {
     const files = Array.from(e.target.files)
     
-    // Limit to 5 images
+    // Validate file count
     if (imageFiles.length + files.length > 5) {
-      alert('You can only upload up to 5 images')
+      toast.error('You can only upload up to 5 files')
       return
     }
 
+    // Validate file sizes and types
+    const maxImageSize = 10 * 1024 * 1024 // 10MB for images
+    const maxVideoSize = 100 * 1024 * 1024 // 100MB for videos
+    const allowedImageTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']
+    const allowedVideoTypes = ['video/mp4', 'video/webm', 'video/ogg', 'video/quicktime']
+    
+    for (const file of files) {
+      const isImage = file.type.startsWith('image/')
+      const isVideo = file.type.startsWith('video/')
+      
+      if (!isImage && !isVideo) {
+        toast.error(`File "${file.name}" is not a supported image or video format.`)
+        return
+      }
+      
+      if (isImage) {
+        if (file.size > maxImageSize) {
+          toast.error(`Image "${file.name}" is too large. Maximum size is 10MB.`)
+          return
+        }
+        if (!allowedImageTypes.includes(file.type)) {
+          toast.error(`Image "${file.name}" has an unsupported format. Please use JPG, PNG, GIF, or WebP.`)
+          return
+        }
+      }
+      
+      if (isVideo) {
+        if (file.size > maxVideoSize) {
+          toast.error(`Video "${file.name}" is too large. Maximum size is 100MB.`)
+          return
+        }
+        if (!allowedVideoTypes.includes(file.type)) {
+          toast.error(`Video "${file.name}" has an unsupported format. Please use MP4, WebM, or OGG.`)
+          return
+        }
+      }
+    }
+
     // Create preview URLs
-    const newPreviews = files.map(file => URL.createObjectURL(file))
+    const newPreviews = files.map(file => ({
+      url: URL.createObjectURL(file),
+      type: file.type.startsWith('video/') ? 'video' : 'image',
+      name: file.name
+    }))
+    
     setImagePreview([...imagePreview, ...newPreviews])
     setImageFiles([...imageFiles, ...files])
+    
+    toast.success(`${files.length} file${files.length > 1 ? 's' : ''} added`)
   }
 
-  const handleRemoveImage = (index) => {
+  const handleRemoveMedia = (index) => {
     // Revoke the object URL to free memory
-    URL.revokeObjectURL(imagePreview[index])
+    URL.revokeObjectURL(imagePreview[index].url)
     
     setImagePreview(imagePreview.filter((_, i) => i !== index))
     setImageFiles(imageFiles.filter((_, i) => i !== index))
@@ -91,14 +230,81 @@ export default function CreatePostModal({ isOpen, onClose }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    
+    // Validate form
+    if (!formData.content.trim()) {
+      toast.error('Please add some content to your post')
+      return
+    }
+
     setIsSubmitting(true)
 
+    // Show loading toast
+    const loadingToast = toast.loading('Creating your post...')
+
     try {
-      // TODO: API call to create post
-      console.log('Creating post:', formData)
+      let uploadedMediaUrls = []
+
+      // Upload media files to server if any
+      if (imageFiles.length > 0) {
+        setUploadingMedia(true)
+        toast.loading('Uploading media files...', { id: loadingToast })
+
+        try {
+          // Create FormData for file upload
+          const formData = new FormData()
+          imageFiles.forEach((file, index) => {
+            formData.append('media', file)
+          })
+
+          // Upload to server
+          const uploadResponse = await api.post('/api/v1/upload/media', formData, {
+            headers: {
+              'Content-Type': 'multipart/form-data',
+            },
+            onUploadProgress: (progressEvent) => {
+              const progress = Math.round((progressEvent.loaded * 100) / progressEvent.total)
+              setUploadProgress({ current: progress, total: 100 })
+              toast.loading(`Uploading files... ${progress}%`, { id: loadingToast })
+            }
+          })
+
+          if (!uploadResponse.data.ok) {
+            throw new Error(uploadResponse.data.error || 'Upload failed')
+          }
+
+          uploadedMediaUrls = uploadResponse.data.files.map(file => file.url)
+          setUploadingMedia(false)
+          toast.loading('Creating your post...', { id: loadingToast })
+
+        } catch (uploadError) {
+          console.error('Upload error:', uploadError)
+          toast.error(uploadError.response?.data?.error || uploadError.message || 'Failed to upload files', {
+            id: loadingToast,
+            duration: 4000
+          })
+          return
+        }
+      }
+
+      // Prepare post data
+      const postData = {
+        type: formData.postType,
+        content: formData.content.trim(),
+        tags: formData.tags,
+        images: uploadedMediaUrls,
+        authorRole: user?.role || 'Professional',
+        authorAvatar: user?.fullName?.split(' ').map(n => n[0]).join('') || 'U'
+      }
+
+      // Create post via Redux
+      await dispatch(createPost(postData)).unwrap()
       
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1500))
+      // Success toast
+      toast.success('Post created successfully!', {
+        id: loadingToast,
+        duration: 3000
+      })
       
       // Reset form and close modal
       setFormData({
@@ -109,24 +315,32 @@ export default function CreatePostModal({ isOpen, onClose }) {
         media: [],
         visibility: 'public'
       })
+      setTagInput('')
       
       // Clean up image previews
-      imagePreview.forEach(url => URL.revokeObjectURL(url))
+      imagePreview.forEach(preview => URL.revokeObjectURL(preview.url))
       setImagePreview([])
       setImageFiles([])
+      setUploadProgress({ current: 0, total: 0 })
       
       onClose()
     } catch (error) {
       console.error('Failed to create post:', error)
+      
+      // Error toast
+      const errorMessage = error?.message || 'Failed to create post. Please try again.'
+      toast.error(errorMessage, {
+        id: loadingToast,
+        duration: 4000
+      })
     } finally {
       setIsSubmitting(false)
+      setUploadingMedia(false)
     }
   }
 
-  const isFormValid = formData.content.trim().length > 0
-
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Create Post" size="lg">
+    <Modal isOpen={isOpen} onClose={handleClose} title="Create Post" size="lg">
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* User Info */}
         <div className="flex items-center gap-3">
@@ -308,11 +522,16 @@ export default function CreatePostModal({ isOpen, onClose }) {
           </div>
         </div>
 
-        {/* Image Preview */}
+        {/* Media Preview */}
         {imagePreview.length > 0 && (
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-              Selected Images ({imagePreview.length}/5)
+              Selected Media ({imagePreview.length}/5)
+              {uploadingMedia && (
+                <span className="ml-2 text-indigo-600 dark:text-indigo-400">
+                  Uploading {uploadProgress.current}/{uploadProgress.total}...
+                </span>
+              )}
             </label>
             <div className={`grid gap-2 ${
               imagePreview.length === 1 
@@ -323,18 +542,40 @@ export default function CreatePostModal({ isOpen, onClose }) {
             }`}>
               {imagePreview.map((preview, index) => (
                 <div key={index} className="relative group">
-                  <img
-                    src={preview}
-                    alt={`Preview ${index + 1}`}
-                    className="w-full h-32 object-cover rounded-xl border border-gray-200 dark:border-gray-700"
-                  />
+                  {preview.type === 'video' ? (
+                    <div className="relative">
+                      <video
+                        src={preview.url}
+                        className="w-full h-32 object-cover rounded-xl border border-gray-200 dark:border-gray-700"
+                        muted
+                      />
+                      <div className="absolute inset-0 flex items-center justify-center bg-black bg-opacity-30 rounded-xl">
+                        <Video className="w-8 h-8 text-white" />
+                      </div>
+                      <div className="absolute bottom-2 left-2 px-2 py-1 bg-black bg-opacity-70 text-white text-xs rounded">
+                        Video
+                      </div>
+                    </div>
+                  ) : (
+                    <img
+                      src={preview.url}
+                      alt={`Preview ${index + 1}`}
+                      className="w-full h-32 object-cover rounded-xl border border-gray-200 dark:border-gray-700"
+                    />
+                  )}
                   <button
                     type="button"
-                    onClick={() => handleRemoveImage(index)}
+                    onClick={() => handleRemoveMedia(index)}
                     className="absolute top-2 right-2 p-1.5 bg-red-500 hover:bg-red-600 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                    disabled={uploadingMedia}
                   >
                     <X className="w-4 h-4" />
                   </button>
+                  {uploadingMedia && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-black bg-opacity-50 rounded-xl">
+                      <Loader className="w-6 h-6 text-white animate-spin" />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -347,28 +588,38 @@ export default function CreatePostModal({ isOpen, onClose }) {
             Add to your post
           </label>
           <div className="flex gap-2">
-            <label className="flex items-center gap-2 px-4 py-2 rounded-xl border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors cursor-pointer">
+            <label className={`flex items-center gap-2 px-4 py-2 rounded-xl border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors cursor-pointer ${
+              imageFiles.length >= 5 || uploadingMedia ? 'opacity-50 cursor-not-allowed' : ''
+            }`}>
               <ImageIcon className="w-4 h-4" />
               <span className="text-sm">Photo</span>
               <input
                 type="file"
                 accept="image/*"
                 multiple
-                onChange={handleImageSelect}
+                onChange={handleMediaSelect}
                 className="hidden"
-                disabled={imageFiles.length >= 5}
+                disabled={imageFiles.length >= 5 || uploadingMedia}
+              />
+            </label>
+            <label className={`flex items-center gap-2 px-4 py-2 rounded-xl border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors cursor-pointer ${
+              imageFiles.length >= 5 || uploadingMedia ? 'opacity-50 cursor-not-allowed' : ''
+            }`}>
+              <Video className="w-4 h-4" />
+              <span className="text-sm">Video</span>
+              <input
+                type="file"
+                accept="video/*"
+                onChange={handleMediaSelect}
+                className="hidden"
+                disabled={imageFiles.length >= 5 || uploadingMedia}
               />
             </label>
             <button
               type="button"
-              className="flex items-center gap-2 px-4 py-2 rounded-xl border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors"
-            >
-              <Video className="w-4 h-4" />
-              <span className="text-sm">Video</span>
-            </button>
-            <button
-              type="button"
-              className="flex items-center gap-2 px-4 py-2 rounded-xl border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors opacity-50 cursor-not-allowed"
+              disabled
+              title="Document upload coming soon"
             >
               <FileText className="w-4 h-4" />
               <span className="text-sm">Document</span>
@@ -378,14 +629,29 @@ export default function CreatePostModal({ isOpen, onClose }) {
 
         {/* Actions */}
         <div className="flex items-center justify-between pt-4 border-t border-gray-200 dark:border-gray-700">
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            {formData.content.length > 0 ? `${formData.content.length} characters` : 'Start typing...'}
-          </p>
+          <div className="flex flex-col gap-1">
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              {formData.content.length > 0 ? `${formData.content.length} characters` : 'Start typing...'}
+            </p>
+            {formData.content.length > 5000 && (
+              <p className="text-xs text-red-500">
+                Content is too long. Maximum 5000 characters allowed.
+              </p>
+            )}
+            {formData.tags.length > 0 && (
+              <p className="text-xs text-gray-400">
+                {formData.tags.length}/10 tags added
+              </p>
+            )}
+            <p className="text-xs text-gray-400">
+              Press Ctrl+Enter to post, Esc to close
+            </p>
+          </div>
           <div className="flex gap-3">
             <Button
               type="button"
               variant="secondary"
-              onClick={onClose}
+              onClick={handleClose}
               disabled={isSubmitting}
             >
               Cancel
@@ -393,10 +659,15 @@ export default function CreatePostModal({ isOpen, onClose }) {
             <Button
               type="submit"
               variant="primary"
-              disabled={!isFormValid || isSubmitting}
-              loading={isSubmitting}
+              disabled={!isFormValid || isSubmitting || uploadingMedia || formData.content.length > 5000}
+              loading={isSubmitting || uploadingMedia}
             >
-              {isSubmitting ? 'Posting...' : 'Post'}
+              {uploadingMedia 
+                ? `Uploading... ${uploadProgress.current}/${uploadProgress.total}` 
+                : isSubmitting 
+                ? 'Creating Post...' 
+                : 'Create Post'
+              }
             </Button>
           </div>
         </div>

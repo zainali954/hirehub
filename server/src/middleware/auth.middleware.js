@@ -248,3 +248,44 @@ export function rateLimitPerUser(req, res, next) {
   userData.count++
   next()
 }
+
+/**
+ * Middleware: Optional Authentication
+ * Tries to authenticate user but doesn't fail if no token provided
+ * Useful for endpoints that work for both authenticated and anonymous users
+ */
+export function optionalAuthenticate(req, res, next) {
+  try {
+    // Extract token from cookies or Authorization header
+    const token = req.cookies.token || req.headers.authorization?.split(' ')[1]
+
+    if (!token) {
+      // No token provided, continue without user info
+      req.user = null
+      return next()
+    }
+
+    // Verify JWT signature and expiry
+    const decoded = verifyJWT(token)
+    if (!decoded) {
+      // Invalid token, continue without user info
+      req.user = null
+      return next()
+    }
+
+    // Attach decoded JWT to request
+    req.user = {
+      userId: decoded.userId,
+      role: decoded.role,
+      companyId: decoded.companyId || null
+    }
+
+    console.log(`[AUTH] Optional auth - User authenticated: ${req.user.userId} (${req.user.role})`)
+    next()
+  } catch (error) {
+    console.error('[AUTH] Optional authentication error:', error.message)
+    // Don't fail, just continue without user info
+    req.user = null
+    next()
+  }
+}
